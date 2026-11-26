@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#3f9b6a">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icons/icon-192.png">
+<title>Calorie Tracker</title>
+<style>
+:root{--bg:#f7f8f5;--card:#fff;--ink:#1f2a24;--mute:#6b7a71;--line:#e4e8e2;--accent:#3f9b6a;--over:#d9604c;--track:#e9efe9}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45}
+main{max-width:480px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.3rem;margin:0}h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:14px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:8px}
+.big{font-size:2.4rem;font-weight:700;line-height:1}.big small{font-size:.95rem;font-weight:500;color:var(--mute)}
+.bar{height:12px;background:var(--track);border-radius:99px;overflow:hidden;margin:14px 0 8px}
+.fill{height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .4s}.fill.over{background:var(--over)}
+.row{display:flex;gap:8px}.row>*{min-width:0}
+input{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;margin-bottom:10px}
+.row input{margin-bottom:0}
+input:focus{outline:2px solid var(--accent);outline-offset:1px}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:10px 16px;background:var(--accent);color:#fff;font-weight:600}
+button.full{width:100%}button.ghost{background:none;color:var(--mute);padding:4px 8px;font-weight:500}
+.tabs{display:flex;gap:6px;background:var(--track);padding:4px;border-radius:12px;margin-bottom:16px}
+.tabs button{flex:1;background:none;color:var(--mute)}.tabs button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px #0001}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
+li:last-child{border:0}li .n{flex:1;overflow-wrap:anywhere}li .c{font-weight:600}
+.note{color:var(--mute);font-size:.9rem;text-align:center;padding:6px 0}
+.err{color:var(--over);font-size:.9rem;min-height:1.3em;margin:0 0 8px}
+.goal{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--mute)}.goal input{width:90px;padding:6px 8px;margin:0}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <!-- LOGIN / REGISTER -->
+  <section id="auth" class="hidden">
+    <div class="top"><h1>🥗 Calorie Tracker</h1></div>
+    <div class="card">
+      <div class="tabs">
+        <button id="tabLogin" class="on" type="button">Log in</button>
+        <button id="tabReg" type="button">Register</button>
+      </div>
+      <input id="name" class="hidden" placeholder="Your name" autocomplete="name">
+      <input id="email" type="email" placeholder="Email" autocomplete="email">
+      <input id="password" type="password" placeholder="Password (min 8 characters)" autocomplete="current-password">
+      <p id="authErr" class="err" role="alert"></p>
+      <button id="authBtn" class="full" type="button">Log in</button>
+    </div>
+  </section>
+
+  <!-- THE TRACKER -->
+  <section id="app" class="hidden">
+    <div class="top"><h1>🥗 Hi, <span id="who"></span></h1><button class="ghost" id="logout">Log out</button></div>
+    <div class="top"><span class="note" style="padding:0">Day</span><input id="date" type="date" style="width:auto;margin:0"></div>
+    <div class="card">
+      <h2>Daily summary</h2>
+      <div class="big"><span id="total">0</span> <small>/ <span id="goalTxt">2000</span> kcal</small></div>
+      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="fill" id="fill"></div></div>
+      <div class="note" id="left"></div>
+      <div class="goal"><span>Daily goal</span><input id="goalIn" type="number" min="1"><span>kcal</span></div>
+    </div>
+    <div class="card">
+      <h2>Log a meal</h2>
+      <div class="row">
+        <input id="food" placeholder="Food name" maxlength="80">
+        <input id="kcal" type="number" min="0" placeholder="kcal" style="max-width:90px">
+        <button id="add" type="button">Add</button>
+      </div>
+      <p id="mealErr" class="err" role="alert"></p>
+    </div>
+    <div class="card"><h2>Meals logged</h2><ul id="list"></ul><div id="empty" class="note">Nothing logged yet.</div></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem('token');
+let goal = 2000, mode = 'login';
+
+const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); };
+
+// One helper for every call to our Express API
+async function api(path, options = {}) {
+  const res = await fetch('/api' + path, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && token) logout();
+  if (!res.ok) throw new Error(data.error || 'Something went wrong');
+  return data;
+}
+
+function show(loggedIn) {
+  $('auth').classList.toggle('hidden', loggedIn);
+  $('app').classList.toggle('hidden', !loggedIn);
+}
+
+function setMode(m) {
+  mode = m;
+  $('tabLogin').classList.toggle('on', m === 'login');
+  $('tabReg').classList.toggle('on', m === 'register');
+  $('name').classList.toggle('hidden', m === 'login');
+  $('authBtn').textContent = m === 'login' ? 'Log in' : 'Create account';
+  $('password').autocomplete = m === 'login' ? 'current-password' : 'new-password';
+  $('authErr').textContent = '';
+}
+$('tabLogin').onclick = () => setMode('login');
+$('tabReg').onclick = () => setMode('register');
+
+async function submitAuth() {
+  $('authErr').textContent = '';
+  try {
+    const body = { email: $('email').value, password: $('password').value };
+    if (mode === 'register') body.name = $('name').value;
+    const data = await api(mode === 'login' ? '/login' : '/register', { method: 'POST', body: JSON.stringify(body) });
+    token = data.token;
+    localStorage.setItem('token', token);
+    $('password').value = '';
+    start(data.user);
+  } catch (e) { $('authErr').textContent = e.message; }
+}
+$('authBtn').onclick = submitAuth;
+['name', 'email', 'password'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAuth(); }));
+
+function logout() {
+  token = null;
+  localStorage.removeItem('token');
+  show(false);
+}
+$('logout').onclick = logout;
+
+function start(user) {
+  goal = user.daily_goal;
+  $('who').textContent = user.name;
+  $('goalIn').value = goal;
+  $('date').value = todayStr();
+  show(true);
+  loadMeals();
+}
+
+async function loadMeals() {
+  try {
+    const data = await api('/meals?date=' + $('date').value);
+    const pct = Math.min(100, Math.round((data.total / goal) * 100));
+    const left = goal - data.total;
+    $('total').textContent = data.total.toLocaleString();
+    $('goalTxt').textContent = goal.toLocaleString();
+    $('fill').style.width = pct + '%';
+    $('fill').classList.toggle('over', data.total > goal);
+    document.querySelector('.bar').setAttribute('aria-valuenow', pct);
+    $('left').textContent = pct + '% of goal · ' + (left >= 0 ? left.toLocaleString() + ' kcal left' : Math.abs(left).toLocaleString() + ' kcal over');
+
+    const ul = $('list');
+    ul.textContent = '';
+    data.meals.forEach((m) => {
+      const li = document.createElement('li');
+      const n = document.createElement('span'); n.className = 'n'; n.textContent = m.name;
+      const c = document.createElement('span'); c.className = 'c'; c.textContent = m.calories + ' kcal';
+      const d = document.createElement('button'); d.className = 'ghost'; d.textContent = '✕'; d.setAttribute('aria-label', 'Delete ' + m.name);
+      d.onclick = async () => { await api('/meals/' + m.id, { method: 'DELETE' }); loadMeals(); };
+      li.append(n, c, d);
+      ul.appendChild(li);
+    });
+    $('empty').classList.toggle('hidden', data.meals.length > 0);
+  } catch (e) { $('mealErr').textContent = e.message; }
+}
+
+async function addMeal() {
+  $('mealErr').textContent = '';
+  try {
+    await api('/meals', { method: 'POST', body: JSON.stringify({ name: $('food').value, calories: $('kcal').value, date: $('date').value }) });
+    $('food').value = ''; $('kcal').value = ''; $('food').focus();
+    loadMeals();
+  } catch (e) { $('mealErr').textContent = e.message; }
+}
+$('add').onclick = addMeal;
+['food', 'kcal'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') addMeal(); }));
+$('date').onchange = loadMeals;
+
+$('goalIn').onchange = async () => {
+  try {
+    const r = await api('/goal', { method: 'PUT', body: JSON.stringify({ daily_goal: $('goalIn').value }) });
+    goal = r.daily_goal; loadMeals();
+  } catch (e) { $('mealErr').textContent = e.message; }
+};
+
+// On page load: if we have a token, try to restore the session
+(async () => {
+  if (token) { try { start(await api('/me')); return; } catch {} }
+  show(false);
+})();
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+</script>
+</body>
+</html>
